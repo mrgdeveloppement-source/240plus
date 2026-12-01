@@ -101,14 +101,18 @@ function applySharp() {
   const s = +st.sharp;
   const w = $('frame').clientWidth || 360;
   const h = srcH || parseInt((cur && cur.src === 'tw') ? QUAL[st.q].tw : QUAL[st.q].yt, 10) || 240;
-  const factor = w / SRC_W(h);                     // ex. 720 px d'écran / 284 px de vidéo = ×2,5
-  const radius = Math.min(4, Math.max(0.7, factor * 0.75));
-  const a = s * (1.2 + Math.min(1.6, factor * 0.35)); // plus la vidéo est agrandie, plus on renforce
+  const factor = w / SRC_W(h);                         // ex. 720 px d'écran / 284 px de vidéo = ×2,5
+  const set = (id, attrs) => { const el = $(id); for (const k in attrs) el.setAttribute(k, attrs[k]); };
   $('frame').classList.toggle('sharp', s > 0);
-  document.querySelector('#sharp feGaussianBlur').setAttribute('stdDeviation', radius.toFixed(2));
-  const mix = $('sharpMix');
-  mix.setAttribute('k2', (1 + a).toFixed(3));
-  mix.setAttribute('k3', (-a).toFixed(3));
+  const a1 = s * (2.4 + Math.min(1.6, factor * 0.5));  // plus la vidéo est agrandie, plus on renforce
+  const a2 = s * 1.15;
+  set('fBlur1', { stdDeviation: Math.min(4, Math.max(0.7, factor * 0.75)).toFixed(2) });
+  set('fMix1', { k2: (1 + a1).toFixed(3), k3: (-a1).toFixed(3) });
+  set('fMix2', { k2: (1 + a2).toFixed(3), k3: (-a2).toFixed(3) });
+  const r = Math.max(1, factor * 0.6).toFixed(1);
+  set('fErode', { radius: r }); set('fDilate', { radius: r });
+  const slope = 1 + 0.085 * s;
+  for (const id of ['fR', 'fG', 'fB']) set(id, { slope: slope.toFixed(3), intercept: (-(slope - 1) / 2).toFixed(3) });
 }
 $('sharpness').addEventListener('input', (e) => { st.sharp = +e.target.value; save(); applySharp(); });
 const frameRO = new ResizeObserver(applySharp); frameRO.observe($('frame'));

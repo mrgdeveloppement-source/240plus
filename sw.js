@@ -1,5 +1,5 @@
 /* 240+ : garde l'appli en mémoire pour qu'elle s'ouvre sans réseau et sans retélécharger. */
-const CACHE = '240plus-v3';
+const CACHE = '240plus-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'vendor/hls.light.min.js'];
 
 self.addEventListener('install', (e) => {

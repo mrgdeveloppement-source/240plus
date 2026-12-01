@@ -14,8 +14,24 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="sharp" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
-    <feGaussianBlur in="SourceGraphic" stdDeviation="1.6" result="blur"/>
-    <feComposite id="sharpMix" in="SourceGraphic" in2="blur" operator="arithmetic" k1="0" k2="1.8" k3="-0.8" k4="0"/>
+    <!-- 1. netteté des grandes formes (compense l'agrandissement) -->
+    <feGaussianBlur id="fBlur1" in="SourceGraphic" stdDeviation="1.6" result="b1"/>
+    <feComposite id="fMix1" in="SourceGraphic" in2="b1" operator="arithmetic" k1="0" k2="3.6" k3="-2.6" k4="0" result="s1"/>
+    <!-- 2. netteté des fins contours -->
+    <feGaussianBlur in="s1" stdDeviation="0.7" result="b2"/>
+    <feComposite id="fMix2" in="s1" in2="b2" operator="arithmetic" k1="0" k2="1.8" k3="-0.8" k4="0" result="s2"/>
+    <!-- 3. anti-halo : on reste entre le minimum et le maximum local de l'image d'origine -->
+    <feMorphology id="fErode" in="SourceGraphic" operator="erode" radius="2" result="mn"/>
+    <feMorphology id="fDilate" in="SourceGraphic" operator="dilate" radius="2" result="mx"/>
+    <feBlend in="s2" in2="mn" mode="lighten" result="c1"/>
+    <feBlend in="c1" in2="mx" mode="darken" result="c2"/>
+    <feComposite in="c2" in2="s2" operator="arithmetic" k1="0" k2="0.85" k3="0.15" k4="0" result="c3"/>
+    <!-- 4. léger contraste -->
+    <feComponentTransfer in="c3">
+      <feFuncR id="fR" type="linear" slope="1.06" intercept="-0.03"/>
+      <feFuncG id="fG" type="linear" slope="1.06" intercept="-0.03"/>
+      <feFuncB id="fB" type="linear" slope="1.06" intercept="-0.03"/>
+    </feComponentTransfer>
   </filter>
 </svg>
 
