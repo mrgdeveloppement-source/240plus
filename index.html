@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="Regarde YouTube et Twitch en consommant très peu de données, avec une image rendue plus nette.">
+<title>240+</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="sharp" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="1.6" result="blur"/>
+    <feComposite id="sharpMix" in="SourceGraphic" in2="blur" operator="arithmetic" k1="0" k2="1.8" k3="-0.8" k4="0"/>
+  </filter>
+</svg>
+
+<header class="top">
+  <button class="logo" id="homeBtn" aria-label="Accueil">240<span>+</span></button>
+  <button class="chip" id="dataChip" aria-label="Voir mes données"></button>
+</header>
+
+<main>
+  <!-- ACCUEIL -->
+  <section id="v-home" class="view">
+    <form id="linkForm" class="linkform">
+      <label for="link">Colle un lien YouTube ou Twitch, ou partage depuis l'appli</label>
+      <div class="row">
+        <input id="link" type="url" inputmode="url" placeholder="https://youtu.be/… ou twitch.tv/…" autocomplete="off" required>
+        <button class="primary" type="submit">Regarder</button>
+      </div>
+      <p class="err" id="linkErr" hidden></p>
+    </form>
+
+    <h2>Qualité</h2>
+    <div class="options" role="radiogroup" aria-label="Qualité" id="qualityList"></div>
+    <p class="hint">Plus la qualité est basse, moins tu consommes. Le filtre de netteté rend l'image plus nette, mais ne recrée pas un détail que la vidéo n'a pas. En 720p, YouTube consomme environ 1 à 1,5 Go par heure.</p>
+
+    <h2 id="recentTitle" hidden>Récents</h2>
+    <ul class="recent" id="recent"></ul>
+  </section>
+
+  <!-- LECTURE -->
+  <section id="v-player" class="view" hidden>
+    <div class="frame sharp" id="frame"><div id="playerSlot"></div><span class="sharpen" aria-hidden="true"></span><button class="fs-exit" aria-label="Quitter le plein écran">✕</button></div>
+
+    <div class="pad">
+      <div class="toprow"><div class="badges" id="badges"></div><button class="fs-btn" id="fsBtn" aria-label="Plein écran"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Plein écran</button></div>
+      <div class="tip" id="ytTip" hidden>
+        <b>À faire une fois par vidéo :</b> dans le lecteur, touche <b>⚙</b> puis <b>Qualité</b> et choisis <b id="ytTipQ">144p</b>. YouTube ne laisse pas un autre site la choisir à ta place.
+      </div>
+      <div class="warn" id="qWarn" hidden></div>
+
+      <div class="ad" id="adBar" hidden>
+        <span>Pub en cours</span>
+        <button id="adFast" class="primary small">Accélérer ×4</button>
+      </div>
+
+      <div id="reserveBox" hidden>
+        <div class="between"><span class="label">Réserve d'avance</span><b id="reserveTxt">–</b></div>
+        <div class="bar"><div id="reserveBar"></div></div>
+        <p class="hint" id="reserveHint"></p>
+      </div>
+
+      <div id="prepBox" hidden>
+        <div class="between"><span class="label">Préparation du retard</span><b id="prepTxt">0:00</b></div>
+        <div class="bar"><div id="prepBar"></div></div>
+        <p class="hint">Le serveur enregistre le live pour te constituer une réserve contre les tunnels.</p>
+        <button id="startNow" class="ghost">Démarrer maintenant</button>
+      </div>
+
+      <div class="ctl">
+        <label for="sharpness">Netteté</label>
+        <input id="sharpness" type="range" min="0" max="1" step="0.05">
+      </div>
+      <div class="ctl" id="speedRow" hidden>
+        <span class="label">Vitesse</span>
+        <div class="seg" id="speedSeg" role="radiogroup" aria-label="Vitesse"></div>
+      </div>
+      <p class="session" id="sessionTxt"></p>
+    </div>
+  </section>
+
+  <!-- DONNÉES -->
+  <section id="v-data" class="view" hidden>
+    <h1>Données</h1>
+    <div class="big"><b id="usedBig">0 Mo</b> <span id="usedOf">sur 2 Go ce mois</span></div>
+    <div class="bar lg"><div id="usedBar"></div><i id="alertMark"></i></div>
+    <p class="hint" id="usedHint"></p>
+
+    <div class="field">
+      <label for="limit">Limite mensuelle (ton forfait)</label>
+      <select id="limit"></select>
+    </div>
+    <div class="field">
+      <label for="alertAt">M'alerter à</label>
+      <select id="alertAt"><option value="0.5">50 %</option><option value="0.7">70 %</option><option value="0.8">80 %</option><option value="0.9">90 %</option></select>
+    </div>
+    <button class="ghost" id="resetData">Remettre le compteur à zéro</button>
+
+    <h2>Twitch en différé (facultatif)</h2>
+    <p class="hint">Avec un serveur 240+, les lives Twitch sont regardés avec quelques minutes de retard : ce retard sert de réserve pendant les tunnels, et les pubs peuvent être accélérées.</p>
+    <div class="field">
+      <label for="server">Adresse du serveur</label>
+      <input id="server" type="url" inputmode="url" placeholder="https://mon-serveur.exemple" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="delay">Retard</label>
+      <select id="delay"><option value="60">1 min</option><option value="180">3 min</option><option value="300">5 min</option><option value="600">10 min</option></select>
+    </div>
+    <label class="check"><input type="checkbox" id="autoAd"> Accélérer les pubs automatiquement</label>
+
+    <p class="hint small">Les chiffres sont des estimations pour YouTube et Twitch en direct (selon la durée et la qualité), et exacts pour Twitch en différé. Tout reste sur ce téléphone.</p>
+  </section>
+</main>
+
+<div class="sheet-bg" id="sheetBg" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-labelledby="sheetTitle" hidden>
+  <div class="grab"></div>
+  <h2 id="sheetTitle"></h2>
+  <p id="sheetTxt"></p>
+  <div class="bar"><div id="sheetBar" class="hot"></div></div>
+  <button class="primary" id="sheetUltra">Passer en Ultra</button>
+  <button class="ghost" id="sheetOk">Continuer comme avant</button>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
