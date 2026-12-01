@@ -95,11 +95,17 @@ function setQuality(q) { st.q = q; save(true); renderQualities(); applySharp(); 
 $('qualityList').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) setQuality(b.dataset.q); });
 
 /* ---------- Filtre de netteté ---------- */
+let srcH = 0; // hauteur réelle de la vidéo reçue (144, 160, 240, 360…), si connue
+const SRC_W = (h) => Math.round(h * 16 / 9);
 function applySharp() {
-  const s = +st.sharp, a = s * 1.6;
+  const s = +st.sharp;
   const w = $('frame').clientWidth || 360;
+  const h = srcH || parseInt((cur && cur.src === 'tw') ? QUAL[st.q].tw : QUAL[st.q].yt, 10) || 240;
+  const factor = w / SRC_W(h);                     // ex. 720 px d'écran / 284 px de vidéo = ×2,5
+  const radius = Math.min(4, Math.max(0.7, factor * 0.75));
+  const a = s * (1.2 + Math.min(1.6, factor * 0.35)); // plus la vidéo est agrandie, plus on renforce
   $('frame').classList.toggle('sharp', s > 0);
-  document.querySelector('#sharp feGaussianBlur').setAttribute('stdDeviation', (QUAL[st.q].blur * Math.max(0.6, w / 640)).toFixed(2));
+  document.querySelector('#sharp feGaussianBlur').setAttribute('stdDeviation', radius.toFixed(2));
   const mix = $('sharpMix');
   mix.setAttribute('k2', (1 + a).toFixed(3));
   mix.setAttribute('k3', (-a).toFixed(3));
@@ -186,7 +192,7 @@ function open(text, replace) {
   stopPlayer();
   show('player');
   if (!replace) history.pushState({ p: 1 }, '', location.pathname);
-  cur = link; session = 0; speed = 1; renderData(); applySharp();
+  cur = link; session = 0; speed = 1; srcH = 0; renderData(); applySharp();
   if (link.src === 'yt') return openYouTube(link);
   if (link.channel && st.server) return openRelay(link);
   return openTwitch(link);
@@ -224,6 +230,7 @@ async function openYouTube(link) {
     if (!player || !player.getPlayerState || player.getPlayerState() !== 1) return;
     let key = ''; try { key = player.getPlaybackQuality(); } catch (e) { /* ignore */ }
     const known = YT_MBPS[key] ? key : q.ytKey;
+    const hh = parseInt(YT_LABEL[known], 10); if (hh && hh !== srcH) { srcH = hh; applySharp(); }
     addBytes(YT_MBPS[known] * MB / 8 * (player.getPlaybackRate ? player.getPlaybackRate() : 1));
     const warn = YT_MBPS[key] && YT_MBPS[key] > YT_MBPS[q.ytKey] * 1.2;
     $('qWarn').hidden = !warn;
@@ -251,14 +258,17 @@ async function openTwitch(link) {
     player.setQuality(ok[0].group);
     return true;
   };
-  let picked = false;
+  let picked = false, lastForce = 0;
   player.addEventListener(Twitch.Player.READY, () => { picked = pick(); });
-  player.addEventListener(Twitch.Player.PLAYING, () => { if (!picked) picked = pick(); });
+  player.addEventListener(Twitch.Player.PLAYING, () => { picked = pick(); });
   ticker = setInterval(() => {
     if (!player || !player.isPaused || player.isPaused()) return;
     if (!picked) picked = pick();
     const g = String(player.getQuality ? player.getQuality() : '');
     const p = parseInt(g, 10);
+    if (p && p !== srcH) { srcH = p; applySharp(); }
+    // Twitch a changé de qualité tout seul (pub, réseau…) : on remet celle choisie, toutes les 8 s au plus
+    if ((p && p !== want || g === 'auto') && Date.now() - lastForce > 8000) { lastForce = Date.now(); pick(); }
     const mbps = TW_MBPS[p] || (g === 'chunked' ? 6 : TW_MBPS[want]);
     addBytes(mbps * MB / 8);
     if (p) badge([[q.name + ' · ' + q.tw, true], ['Twitch' + (link.video ? ' · rediffusion' : ' · direct')], ['Lecteur : ' + p + 'p']]);
