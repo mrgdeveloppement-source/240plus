@@ -23,6 +23,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -42,7 +46,19 @@ QUALITIES = {
     "160p": "160p/160p30/worst",
     "360p": "360p/360p30/160p/160p30/worst",
     "480p": "480p/480p30/360p/360p30/worst",
+    # "hq" : le serveur prend le live en 720p et le recompresse lui-même, plus efficacement que Twitch
+    "hq360": "720p30/720p/720p60/480p/480p30/best",
+    "hq480": "720p30/720p/720p60/best",
+    "hq720": "720p60/720p/720p30/best",
 }
+# hauteur, débit vidéo max, débit son, réglage x264
+HQ = {
+    "hq360": (360, 320, 48, "medium"),
+    "hq480": (480, 560, 64, "medium"),
+    "hq720": (720, 1100, 96, "fast"),
+}
+FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
+PRESET = os.environ.get("TRANSCODE_PRESET")  # pour forcer un réglage (ex. veryfast sur un petit serveur)
 CHANNEL_RE = re.compile(r"^[A-Za-z0-9_]{2,25}$")
 
 app = FastAPI(title="240+ relais Twitch")
@@ -129,17 +145,95 @@ class Recorder:
     async def resolve(self) -> str:
         if TEST_SOURCE:
             return TEST_SOURCE
-        proc = await asyncio.create_subprocess_exec(
-            "yt-dlp", "-g", "-f", QUALITIES[self.q], f"https://www.twitch.tv/{self.channel}",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), 60)
-        if proc.returncode != 0:
-            msg = err.decode(errors="ignore")
+        cmd = [sys.executable, "-m", "yt_dlp", "-g", "-f", QUALITIES[self.q], f"https://www.twitch.tv/{self.channel}"]
+        r = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            msg = r.stderr or ""
             if "offline" in msg.lower() or "not currently live" in msg.lower():
                 raise LookupError("offline")
             raise RuntimeError(msg[-300:])
-        return out.decode().split()[0]
+        return r.stdout.split()[0]
+
+    # ---- recompression (qualités "hq") ---------------------------------------------
+    def tc_start(self):
+        h, vk, ak, preset = HQ[self.q]
+        self.tc_dir = tempfile.mkdtemp(prefix=f"240_{self.channel}_")
+        self.tc_in_t = 0.0          # durée totale envoyée à ffmpeg
+        self.tc_out_t = 0.0         # durée totale déjà reçue de ffmpeg
+        self.tc_ads: list[tuple[float, float]] = []
+        self.tc_seen: set[str] = set()
+        cmd = [
+            FFMPEG, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-f", "mpegts", "-i", "pipe:0",
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", f"scale=-2:{h}:flags=lanczos,fps=30",
+            "-c:v", "libx264", "-preset", PRESET or preset, "-profile:v", "high", "-pix_fmt", "yuv420p",
+            "-crf", "24", "-maxrate", f"{vk}k", "-bufsize", f"{vk * 2}k",
+            "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+            "-af", "aresample=async=1", "-c:a", "aac", "-b:a", f"{ak}k", "-ac", "2", "-ar", "48000",
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", "0",
+            "-hls_segment_filename", os.path.join(self.tc_dir, "o_%06d.ts"),
+            os.path.join(self.tc_dir, "out.m3u8"),
+        ]
+        self.tc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.dseq += 1
+
+    def tc_stop(self):
+        tc = getattr(self, "tc", None)
+        if tc:
+            try:
+                tc.stdin.close()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                tc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            self.tc = None
+        if getattr(self, "tc_dir", None):
+            shutil.rmtree(self.tc_dir, ignore_errors=True)
+            self.tc_dir = None
+
+    def tc_feed(self, data: bytes, dur: float, ad: bool):
+        if not getattr(self, "tc", None) or self.tc.poll() is not None:
+            self.tc_stop()
+            self.tc_start()
+        if ad:
+            self.tc_ads.append((self.tc_in_t, self.tc_in_t + dur))
+        self.tc_in_t += dur
+        self.tc.stdin.write(data)
+        self.tc.stdin.flush()
+
+    def tc_collect(self):
+        """Récupère les morceaux que ffmpeg a terminés."""
+        if not getattr(self, "tc_dir", None):
+            return
+        pl = os.path.join(self.tc_dir, "out.m3u8")
+        try:
+            text = open(pl, encoding="utf-8").read()
+        except OSError:
+            return
+        dur = None
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("#EXTINF:"):
+                dur = float(line.split(":", 1)[1].split(",")[0])
+            elif line and not line.startswith("#") and dur is not None:
+                if line not in self.tc_seen:
+                    path = os.path.join(self.tc_dir, line)
+                    try:
+                        with open(path, "rb") as f:
+                            data = f.read()
+                        os.remove(path)
+                    except OSError:
+                        dur = None
+                        continue
+                    self.tc_seen.add(line)
+                    mid = self.tc_out_t + dur / 2
+                    ad = any(a <= mid < b for a, b in self.tc_ads)
+                    self.segs.append(Seg(self.n, dur, "pub" if ad else "live", ad, self.dseq, data, time.time()))
+                    self.n += 1
+                    self.tc_out_t += dur
+                dur = None
 
     async def run(self):
         url, fails = None, 0
@@ -166,11 +260,16 @@ class Recorder:
                             seg_r.raise_for_status()
                             in_ad_range = pdt is not None and any(a <= pdt < b for a, b in ad_ranges)
                             ad = in_ad_range or (bool(title) and title.lower() != "live")
-                            if disc and self.segs:
-                                self.dseq += 1
-                            self.segs.append(Seg(self.n, dur, title or "live", ad, self.dseq, seg_r.content, time.time()))
-                            self.n += 1
+                            if self.q in HQ:
+                                await asyncio.to_thread(self.tc_feed, seg_r.content, dur, ad)
+                            else:
+                                if disc and self.segs:
+                                    self.dseq += 1
+                                self.segs.append(Seg(self.n, dur, title or "live", ad, self.dseq, seg_r.content, time.time()))
+                                self.n += 1
                             self.last_src = seq
+                        if self.q in HQ:
+                            await asyncio.to_thread(self.tc_collect)
                         while self.segs and self.buffered() - self.segs[0].dur > KEEP_SECONDS:
                             self.segs.pop(0)
                         self.state, self.error, fails = "live", None, 0
@@ -190,6 +289,7 @@ class Recorder:
                             url = None
                         await asyncio.sleep(min(30, 2 * fails))
         finally:
+            self.tc_stop()
             recorders.pop(self.key, None)
 
     def playlist(self) -> str:
@@ -248,6 +348,7 @@ async def status(channel: str, q: str = Query("160p")):
         "buffered": round(rec.buffered(), 1),
         "segments": len(rec.segs),
         "ad_seconds": round(sum(s.dur for s in ads), 1),
+        "recompressed": rec.q in HQ,
     }
 
 

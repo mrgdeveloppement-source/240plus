@@ -3,7 +3,7 @@ import asyncio
 import json
 from playwright.async_api import async_playwright
 
-APP = "http://localhost:8080/"
+APP = "http://localhost:8081/"
 RELAY = "http://127.0.0.1:8001"
 
 

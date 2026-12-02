@@ -97,8 +97,10 @@ $('qualityList').addEventListener('click', (e) => { const b = e.target.closest('
 /* ---------- Filtre de netteté ---------- */
 let srcH = 0; // hauteur réelle de la vidéo reçue (144, 160, 240, 360…), si connue
 const SRC_W = (h) => Math.round(h * 16 / 9);
+let upscaler = null; // agrandisseur WebGL (Twitch en différé)
 function applySharp() {
   const s = +st.sharp;
+  if (upscaler) { $('frame').classList.remove('sharp'); upscaler.setStrength(s); upscaler.draw(); return; }
   const w = $('frame').clientWidth || 360;
   const h = srcH || parseInt((cur && cur.src === 'tw') ? QUAL[st.q].tw : QUAL[st.q].yt, 10) || 240;
   const factor = w / SRC_W(h);                         // ex. 720 px d'écran / 284 px de vidéo = ×2,5
@@ -115,7 +117,7 @@ function applySharp() {
   for (const id of ['fR', 'fG', 'fB']) set(id, { slope: slope.toFixed(3), intercept: (-(slope - 1) / 2).toFixed(3) });
 }
 $('sharpness').addEventListener('input', (e) => { st.sharp = +e.target.value; save(); applySharp(); });
-const frameRO = new ResizeObserver(applySharp); frameRO.observe($('frame'));
+const frameRO = new ResizeObserver(() => { if (upscaler) upscaler.draw(); else applySharp(); }); frameRO.observe($('frame'));
 
 /* ---------- Liens ---------- */
 function parseLink(text) {
@@ -172,6 +174,7 @@ function loadScript(src) {
   });
 }
 function freshSlot() {
+  $('frame').classList.remove('gl');
   $('frame').innerHTML = '<div id="playerSlot"></div><span class="sharpen" aria-hidden="true"></span><button class="fs-exit" aria-label="Quitter le plein écran">✕</button>';
   return $('playerSlot');
 }
@@ -180,6 +183,7 @@ function stopPlayer() {
   if (fsEl() || $('frame').classList.contains('pseudo-fs')) exitFs();
   clearInterval(ticker); clearInterval(statusTimer);
   if (hls) { hls.destroy(); hls = null; }
+  if (upscaler) { upscaler.destroy(); upscaler = null; }
   try { player && player.destroy && player.destroy(); } catch (e) { /* ignore */ }
   player = null; cur = null; inAd = false;
   freshSlot();
@@ -281,24 +285,26 @@ async function openTwitch(link) {
 
 /* Twitch en différé via un serveur 240+ : réserve d'avance + pubs accélérables. */
 function relayBase() { return st.server.replace(/\/+$/, ''); }
+const RELAY_Q = { ultra: ['hq360', '360p'], eco: ['hq480', '480p'], confort: ['hq720', '720p'] };
 function openRelay(link) {
-  const q = QUAL[st.q];
+  const [rq, rlabel] = RELAY_Q[st.q];
   const delay = +(qs.get('testdelay') || st.delay);
   const base = `${relayBase()}/twitch/${encodeURIComponent(link.channel)}`;
-  badge([[q.name + ' · ' + q.tw, true], ['Twitch · différé ' + fmtDur(delay)]]);
+  srcH = parseInt(rlabel, 10);
+  badge([[QUAL[st.q].name + ' · ' + rlabel + ' optimisé', true], ['Twitch · différé ' + fmtDur(delay)], ['Agrandissement HD']]);
   remember(link, link.channel);
   $('prepBox').hidden = false;
   let started = false;
   const start = (buffered) => {
     if (started || cur !== link) return; started = true;
     clearInterval(statusTimer); $('prepBox').hidden = true;
-    startHls(link, `${base}/index.m3u8?q=${q.tw}`, Math.max(4, Math.min(delay, buffered - 2)), delay);
+    startHls(link, `${base}/index.m3u8?q=${rq}`, Math.max(4, Math.min(delay, buffered - 2)), delay);
   };
   $('startNow').onclick = () => start(lastBuffered);
   let lastBuffered = 0;
   const poll = async () => {
     try {
-      const r = await fetch(`${base}/status?q=${q.tw}`, { cache: 'no-store' });
+      const r = await fetch(`${base}/status?q=${rq}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(await r.text());
       const s = await r.json();
       if (cur !== link) return;
@@ -321,9 +327,32 @@ function startHls(link, src, latency, delay) {
   }
   const slot = freshSlot();
   const video = document.createElement('video');
-  video.controls = true; video.setAttribute('controlsList', 'nofullscreen'); video.disablePictureInPicture = true; video.playsInline = true; video.autoplay = true; video.crossOrigin = 'anonymous';
+  video.setAttribute('controlsList', 'nofullscreen'); video.disablePictureInPicture = true; video.playsInline = true; video.autoplay = true; video.crossOrigin = 'anonymous';
   slot.replaceWith(video); video.id = 'playerSlot';
   if (!Hls.isSupported()) return fail('Ce navigateur ne sait pas lire ce flux.');
+  // Agrandissement HD : la vidéo est recalculée sur un canvas posé par-dessus
+  const startUpscaler = () => {
+    if (!window.Upscale240) return;
+    const canvas = document.createElement('canvas'); canvas.className = 'upscaled';
+    video.after(canvas);
+    try { upscaler = Upscale240.create(canvas, video, { strength: +st.sharp }); } catch (e) { upscaler = null; }
+    if (!upscaler) { canvas.remove(); video.controls = true; applySharp(); return; }
+    $('frame').classList.add('gl'); applySharp();
+    const ctl = document.createElement('div'); ctl.className = 'gl-ctl';
+    ctl.innerHTML = '<button data-a="play" aria-label="Lecture / pause"></button><button data-a="mute" aria-label="Son"></button>';
+    canvas.after(ctl);
+    const ICON = { play: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>',
+      pause: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+      sound: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 010 6M19 6a8 8 0 010 12"/></svg>',
+      muted: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>' };
+    const sync = () => { ctl.children[0].innerHTML = video.paused ? ICON.play : ICON.pause; ctl.children[1].innerHTML = video.muted ? ICON.muted : ICON.sound; };
+    ctl.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return;
+      if (b.dataset.a === 'play') (video.paused ? video.play() : video.pause()); else video.muted = !video.muted; sync(); };
+    canvas.onclick = () => { video.paused ? video.play() : video.pause(); };
+    for (const ev of ['play', 'pause', 'volumechange']) video.addEventListener(ev, sync);
+    sync();
+  };
+  if (window.Upscale240) startUpscaler(); else loadScript('upscale.js').then(startUpscaler).catch(() => { video.controls = true; });
   const retry = { maxNumRetry: 1000, retryDelayMs: 1000, maxRetryDelayMs: 8000 };
   const pol = (ms) => ({ default: { maxTimeToFirstByteMs: ms, maxLoadTimeMs: ms * 3, timeoutRetry: retry, errorRetry: retry } });
   hls = new Hls({

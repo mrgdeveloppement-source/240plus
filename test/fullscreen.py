@@ -5,7 +5,7 @@ async def main():
         b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         pg = await b.new_page(viewport={"width": 390, "height": 844})
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto("http://localhost:8080/?server=http://127.0.0.1:8001&testdelay=6&url=https://www.twitch.tv/fschan")
+        await pg.goto("http://localhost:8081/?server=http://127.0.0.1:8001&testdelay=6&url=https://www.twitch.tv/fschan")
         await pg.wait_for_function("document.querySelector('video') && document.querySelector('video').currentTime > 1", timeout=90000)
         await pg.click("#fsBtn"); await pg.wait_for_timeout(800)
         st = await pg.evaluate("""() => { const f=document.getElementById('frame'), r=f.getBoundingClientRect();

@@ -82,3 +82,6 @@ input[type=url],select{width:100%;height:52px;border:1.5px solid var(--line);bor
 .frame:fullscreen,.frame.pseudo-fs{aspect-ratio:auto;width:100vw;height:100vh;height:100dvh}
 .frame.pseudo-fs{position:fixed;inset:0;z-index:30}
 .frame:fullscreen .fs-exit,.frame.pseudo-fs .fs-exit{display:block}
+.frame canvas.upscaled{position:absolute;inset:0;width:100%;height:100%;z-index:1;cursor:pointer}
+.frame>.gl-ctl{position:absolute;inset:auto auto 8px 8px;width:auto;height:auto;background:none;z-index:3;display:flex;gap:6px}
+.gl-ctl button{width:44px;height:44px;border:0;border-radius:22px;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center}

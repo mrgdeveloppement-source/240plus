@@ -10,6 +10,7 @@ from fastapi import FastAPI, Response
 D = Path(os.environ.get("FAKE_DIR", "/tmp/fake_twitch"))
 START = time.time()
 WIN = 6
+SIZE = os.environ.get("FAKE_SIZE", "284x160")
 
 
 def build():
@@ -18,9 +19,9 @@ def build():
     D.mkdir(parents=True, exist_ok=True)
     common = ["-c:v", "libx264", "-profile:v", "baseline", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
               "-c:a", "aac", "-b:a", "64k", "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts"]
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=284x160:rate=30",
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={SIZE}:rate=30",
                     "-f", "lavfi", "-i", "sine=frequency=440", "-t", "120", *common, str(D / "c_%05d.ts")], check=True)
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:size=284x160:rate=30",
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:size={SIZE}:rate=30",
                     "-f", "lavfi", "-i", "sine=frequency=880", "-t", "10", *common, str(D / "a_%05d.ts")], check=True)
 
 

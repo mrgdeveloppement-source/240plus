@@ -53,49 +53,58 @@ Sur iPhone : Safari → Partager → **Sur l'écran d'accueil**. Le bouton « Pa
 
 ---
 
-## 4. (Facultatif) Twitch en différé avec un serveur en ligne
+## 4. (Facultatif) Twitch en différé : meilleure image et réserve contre les tunnels
 
-Pour retrouver la réserve contre les tunnels et l'accélération des pubs sur Twitch, il faut un petit serveur en ligne qui enregistre le live.
+Avec un serveur 240+, les lives Twitch passent par lui :
+- **Meilleure image** : le serveur récupère le live en 720p et le recompresse lui-même, bien plus efficacement que Twitch. Tu reçois du 480p (en Éco), plus net que le 360p de Twitch, pour moins de data. L'appli recalcule ensuite l'image en HD sur ton écran (« Agrandissement HD »).
+- **Réserve contre les tunnels** : le live est regardé avec 1 à 10 min de retard.
+- **Pubs** : repérées, et accélérables ×4.
 
-> YouTube n'est pas concerné : YouTube bloque les serveurs loués. Twitch, en général, ne les bloque pas.
+| Qualité dans l'appli | Ce que le serveur envoie | Data estimée |
+|---|---|---|
+| Ultra | 360p optimisé | environ 170 Mo/h |
+| Éco | 480p optimisé | environ 280 Mo/h |
+| Confort | 720p optimisé | environ 540 Mo/h |
 
-### Ce qu'il faut
-- Un serveur Linux (VPS), par exemple Hetzner, à partir d'environ 7 € par mois.
-- Une adresse en **https** pour le serveur, parce que GitHub Pages est en https et le navigateur refuse de mélanger les deux. Le plus simple : un nom de domaine (environ 10 € par an) ou un sous-domaine gratuit (DuckDNS), avec **Caddy**, qui crée le certificat https tout seul.
+> YouTube n'est pas concerné : il n'est pas lu par le serveur.
 
-### Installation (sur le serveur, en ligne de commande)
+### Option A : sur ton PC Windows (gratuit, pour tester)
+1. Ouvre le dossier `server` et double-clique sur **`start-relay.bat`**.
+2. La première fois, il installe ce qu'il faut (Python, FFmpeg, Cloudflared). Après chaque installation, **ferme la fenêtre et relance** le fichier. Il faut le faire 3 fois au maximum.
+3. Une fois tout installé, deux fenêtres restent ouvertes, et une adresse s'affiche, du type `https://quelque-chose.trycloudflare.com`.
+4. Dans l'appli 240+ : **Données** → **Adresse du serveur** → colle cette adresse.
+5. Ouvre une chaîne Twitch dans 240+ : elle passe automatiquement par ton PC.
+
+À savoir :
+- Le PC doit rester allumé, avec les deux fenêtres ouvertes, pendant que tu regardes.
+- L'adresse change à chaque lancement : il faut la recoller dans l'appli.
+- Le PC utilise ta connexion internet de la maison pour récupérer le live en 720p (environ 3 Mbit/s).
+
+### Option B : sur un serveur en ligne (toujours disponible)
+Un VPS Linux, par exemple Hetzner, à partir d'environ 7 € par mois, avec une adresse en https.
 ```bash
-# 1. Docker et Caddy
 sudo apt update && sudo apt install -y docker.io caddy
-
-# 2. Le relais (envoie le dossier server/ sur le serveur, puis dans ce dossier) :
+# dans le dossier server/ :
 sudo docker build -t relais240 .
 sudo docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 \
-  -e ALLOWED_ORIGINS="https://ton-pseudo.github.io" relais240
-
-# 3. https automatique avec Caddy (remplace par ton domaine)
+  -e ALLOWED_ORIGINS="https://mrgdeveloppement-source.github.io" relais240
 echo 'relais.mondomaine.fr {
   reverse_proxy 127.0.0.1:8000
 }' | sudo tee /etc/caddy/Caddyfile
 sudo systemctl restart caddy
 ```
+Puis, dans l'appli : **Données** → **Adresse du serveur** : `https://relais.mondomaine.fr`.
 
-### Dans l'appli
-**Données** → **Twitch en différé** → adresse du serveur : `https://relais.mondomaine.fr`, puis choisis le retard (1, 3, 5 ou 10 min).
-
-Ensuite, un lien de chaîne Twitch passe automatiquement par le serveur. L'appli affiche « Préparation du retard » le temps de constituer la réserve. Le bouton **Démarrer maintenant** permet de commencer sans attendre.
+La recompression demande environ 1 cœur de processeur par chaîne regardée en Éco, 2 en Confort. Un seul enregistrement par chaîne est partagé par tous les spectateurs.
 
 ### Réglages du serveur (variables d'environnement)
 | Variable | Par défaut | Rôle |
 |---|---|---|
-| `ALLOWED_ORIGINS` | `*` | Adresse de ton appli (GitHub Pages), pour que seuls tes visiteurs puissent l'utiliser |
+| `ALLOWED_ORIGINS` | `*` | Adresse de ton appli, pour que seuls tes visiteurs puissent l'utiliser |
 | `KEEP_SECONDS` | `900` | Réserve maximale gardée par chaîne (15 min) |
 | `IDLE_STOP` | `300` | Arrêt de l'enregistrement 5 min après le dernier spectateur |
 | `MAX_RECORDERS` | `20` | Nombre de chaînes enregistrées en même temps |
-
-Un seul enregistrement par chaîne est partagé par tous les spectateurs, ce qui économise le serveur.
-
----
+| `TRANSCODE_PRESET` | auto | Forcer un réglage x264 plus rapide (`veryfast`) sur un petit serveur |
 
 ## Limites à connaître
 
